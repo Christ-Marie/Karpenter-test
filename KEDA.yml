@@ -1,0 +1,42 @@
+ Recommandation technique
+
+Pour notre infrastructure AWS EKS, KEDA constitue une solution intéressante lorsque nous souhaitons adapter dynamiquement les workloads à la demande réelle, tout en prenant en charge des règles de planification via son scaler Cron.
+
+Pour les environnements DEV/TEST dont les horaires d'utilisation sont prévisibles, kube-downscaler ou son successeur GoKubeDownscaler constitue également une alternative pertinente.
+
+Karpenter reste complémentaire aux deux solutions puisqu'il intervient au niveau des nœuds EC2 et non directement au niveau du nombre de replicas applicatifs.
+
+
+J'ai étudié deux approches pour optimiser les coûts de nos workloads Kubernetes. La première, KEDA, repose sur l'autoscaling événementiel et permet également de définir des règles horaires. La deuxième, kube-downscaler, est davantage orientée vers la réduction des workloads selon des périodes d'inactivité prédéfinies.
+
+La principale différence réside donc dans leur logique de fonctionnement : KEDA s'adapte à la demande tandis que kube-downscaler privilégie la planification. Dans notre contexte EKS avec Karpenter, je propose d'évaluer KEDA en priorité pour les workloads dynamiques et de conserver une solution de planification pour les environnements DEV/TEST si nécessaire. »
+
+La différence fondamentale
+Les deux outils cherchent à optimiser l'utilisation des ressources Kubernetes, mais leur logique est différente.
+
+kube-downscaler : une logique basée sur les horaires
+
+Exemple :
+- 8 h : démarrage de l'environnement DEV.
+- 18 h : réduction des applications à zéro.
+- Week-end : arrêt des applications non nécessaires.
+Il exécute essentiellement des règles de planification.
+
+KEDA : une logique basée sur les besoins
+
+Exemple :
+- Aucune activité : réduction à zéro si la configuration le permet.
+- Quelques événements : démarrage de l'application.
+- Forte activité : augmentation du nombre de pods.
+- Horaire de travail : possibilité d'utiliser un trigger Cron pour maintenir un minimum de replicas.
+KEDA peut donc couvrir les deux dimensions : les horaires et les événements.
+2. Pourquoi éviter d'installer les deux ? 
+
+
+
+Mais il y a une nuance importante
+Si ton seul objectif est de programmer l'arrêt et le démarrage des environnements DEV/TEST à des heures précises, kube-downscaler peut être plus simple et suffisant.
+
+Si tu souhaites une solution plus polyvalente, capable de gérer les événements, les métriques et les horaires, je privilégie KEDA.
+
+Ma recommandation finale : puisque tu as déjà Karpenter opérationnel, je choisirais KEDA pour compléter ton architecture, à condition que tu aies réellement besoin d'autoscaling applicatif.
