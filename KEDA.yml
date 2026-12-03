@@ -1,42 +1,201 @@
- Recommandation technique
-
-Pour notre infrastructure AWS EKS, KEDA constitue une solution intéressante lorsque nous souhaitons adapter dynamiquement les workloads à la demande réelle, tout en prenant en charge des règles de planification via son scaler Cron.
-
-Pour les environnements DEV/TEST dont les horaires d'utilisation sont prévisibles, kube-downscaler ou son successeur GoKubeDownscaler constitue également une alternative pertinente.
-
-Karpenter reste complémentaire aux deux solutions puisqu'il intervient au niveau des nœuds EC2 et non directement au niveau du nombre de replicas applicatifs.
+# Comparatif des solutions d'automatisation des coûts Kubernetes – AWS EKS
 
 
-J'ai étudié deux approches pour optimiser les coûts de nos workloads Kubernetes. La première, KEDA, repose sur l'autoscaling événementiel et permet également de définir des règles horaires. La deuxième, kube-downscaler, est davantage orientée vers la réduction des workloads selon des périodes d'inactivité prédéfinies.
-
-La principale différence réside donc dans leur logique de fonctionnement : KEDA s'adapte à la demande tandis que kube-downscaler privilégie la planification. Dans notre contexte EKS avec Karpenter, je propose d'évaluer KEDA en priorité pour les workloads dynamiques et de conserver une solution de planification pour les environnements DEV/TEST si nécessaire. »
-
-La différence fondamentale
-Les deux outils cherchent à optimiser l'utilisation des ressources Kubernetes, mais leur logique est différente.
-
-kube-downscaler : une logique basée sur les horaires
-
-Exemple :
-- 8 h : démarrage de l'environnement DEV.
-- 18 h : réduction des applications à zéro.
-- Week-end : arrêt des applications non nécessaires.
-Il exécute essentiellement des règles de planification.
-
-KEDA : une logique basée sur les besoins
-
-Exemple :
-- Aucune activité : réduction à zéro si la configuration le permet.
-- Quelques événements : démarrage de l'application.
-- Forte activité : augmentation du nombre de pods.
-- Horaire de travail : possibilité d'utiliser un trigger Cron pour maintenir un minimum de replicas.
-KEDA peut donc couvrir les deux dimensions : les horaires et les événements.
-2. Pourquoi éviter d'installer les deux ? 
+https://kube-downscaler.io/docs/introduction
 
 
 
-Mais il y a une nuance importante
-Si ton seul objectif est de programmer l'arrêt et le démarrage des environnements DEV/TEST à des heures précises, kube-downscaler peut être plus simple et suffisant.
+**Synthèse technique et recommandation : KEDA vs GoKubeDownscaler**
 
-Si tu souhaites une solution plus polyvalente, capable de gérer les événements, les métriques et les horaires, je privilégie KEDA.
+---
 
-Ma recommandation finale : puisque tu as déjà Karpenter opérationnel, je choisirais KEDA pour compléter ton architecture, à condition que tu aies réellement besoin d'autoscaling applicatif.
+## 1. Objectif du projet
+
+Mettre en place une solution capable d'automatiser la réduction des ressources consommées par les applications Kubernetes afin d'optimiser les coûts d'infrastructure AWS.
+
+L'objectif est de disposer d'une gestion centralisée permettant de :
+
+- Couvrir tous les namespaces du cluster AWS EKS.
+- Réduire automatiquement les workloads pendant les périodes d'inactivité.
+- Restaurer les capacités aux heures de reprise.
+- Libérer les ressources inutilisées afin que Karpenter puisse réduire le nombre de nœuds EC2.
+- Déployer et gérer la solution à travers Terraform, Helm et Argo CD.
+
+## 2. Comparaison technique des solutions
+
+| Critères | KEDA | GoKubeDownscaler |
+|---|---|---|
+| Objectif principal | Autoscaling dynamique des applications | Réduction programmée des workloads |
+| Installation | Installation unique dans le cluster | Installation unique dans le cluster |
+| Gestion multi-namespaces | Oui | Oui |
+| Fonctionnement cluster-wide | Oui, pour les objets KEDA déclarés | Oui, avec configuration globale |
+| Scaling selon les horaires | Oui, avec Cron Scaler | Oui, fonctionnalité principale |
+| Scaling selon CPU et métriques | Oui, avec les scalers adaptés | Non, pas sa fonction principale |
+| Scaling selon les événements (SQS, Kafka, etc.) | Oui | Non |
+| Réduction à zéro | Oui, selon configuration | Oui |
+| Configuration par application | ScaledObject ou ScaledJob nécessaire | Non nécessaire pour les règles globales |
+| Intégration avec Karpenter | Oui | Oui |
+| Cas d'utilisation idéal | Applications à charge variable | Réduction des coûts pendant les périodes creuses |
+
+## 3. Différence fondamentale
+
+### 3.1 KEDA : autoscaling basé sur la demande
+
+KEDA (Kubernetes Event-Driven Autoscaling) est une solution d'autoscaling qui adapte automatiquement le nombre de réplicas d'une application en fonction de métriques, d'événements ou de plages horaires.
+
+Ses principales fonctionnalités :
+
+- Autoscaling selon CPU, mémoire et métriques externes via les mécanismes compatibles.
+- Scaling basé sur les événements (AWS SQS, Kafka, Prometheus, etc.).
+- Scaling programmé avec le Cron Scaler.
+- Réduction à zéro lorsque les conditions le permettent.
+- Gestion centralisée de l'opérateur sur plusieurs namespaces.
+
+**Limitation dans notre cas d'utilisation :**
+
+Même si KEDA peut surveiller les ressources de tous les namespaces, chaque workload à gérer doit disposer de sa configuration `ScaledObject` ou `ScaledJob`.
+
+KEDA n'applique donc pas automatiquement une politique de réduction horaire à toutes les applications du cluster.
+
+### 3.2 GoKubeDownscaler : gestion centralisée des horaires
+
+GoKubeDownscaler est conçu pour automatiser la réduction des workloads Kubernetes pendant les périodes d'inactivité.
+
+Ses principales fonctionnalités :
+
+- Gestion centralisée de plusieurs namespaces.
+- Application de règles horaires à l'échelle du cluster.
+- Réduction automatique des réplicas des workloads ciblés.
+- Restauration automatique selon les horaires configurés.
+- Possibilité de définir des exceptions pour certains namespaces et workloads.
+- Fonctionnement sans nécessiter un ScaledObject pour chaque application.
+
+**Avantage dans notre cas d'utilisation :**
+
+Une seule installation en mode cluster-wide permet d'appliquer une politique globale aux workloads ciblés de l'ensemble du cluster EKS.
+
+## 4. Architecture cible proposée
+
+| Composant | Responsabilité |
+|---|---|
+| Terraform | Gestion de l'infrastructure AWS et des ressources nécessaires |
+| Helm | Installation et configuration des composants Kubernetes |
+| Argo CD | Déploiement et synchronisation GitOps |
+| GoKubeDownscaler | Réduction programmée des workloads |
+| KEDA (optionnel) | Autoscaling dynamique selon les événements et les métriques |
+| Karpenter | Provisionnement, remplacement et consolidation des nœuds EC2 |
+
+### Flux de fonctionnement
+
+1. GoKubeDownscaler applique les règles horaires aux workloads ciblés.
+2. Le nombre de Pods diminue pendant les périodes d'inactivité.
+3. Les ressources des nœuds deviennent disponibles.
+4. Karpenter identifie les possibilités de consolidation.
+5. Karpenter peut supprimer les nœuds devenus inutiles.
+6. Au retour des heures d'activité, les workloads reprennent selon leurs configurations.
+
+### Représentation de l'architecture
+
+```text
+                 TERRAFORM
+                     |
+                     v
+                  ARGO CD
+                     |
+                     v
+              HELM DEPLOYMENT
+                     |
+          +----------+----------+
+          |                     |
+          v                     v
+    KUBEDOWNSCALER             KEDA
+    (Scheduling)          (Autoscaling)
+          |                     |
+          +----------+----------+
+                     |
+                     v
+              AWS EKS CLUSTER
+                     |
+              Workloads / Pods
+                     |
+                     v
+                 KARPENTER
+                     |
+                     v
+               EC2 INSTANCES
+          (Consolidation des nœuds)
+```
+
+## 5. Exemple concret d'utilisation
+
+Exemple de politique de réduction pour les environnements non critiques :
+
+| Période | Action attendue |
+|---|---|
+| Lundi au vendredi, 08 h – 18 h | Applications disponibles |
+| Après 18 h | Réduction des workloads non essentiels |
+| Pendant la nuit | Réduction de la consommation des ressources |
+| Week-end | Réduction des applications non essentielles |
+| Lundi à 08 h | Restauration des workloads selon les règles définies |
+
+Les applications critiques, les composants système et les services nécessitant une disponibilité permanente doivent être exclus de la réduction.
+
+## 6. Recommandation technique
+
+Pour le besoin actuel, **GoKubeDownscaler est recommandé comme solution principale de réduction programmée des coûts.**
+
+Cette recommandation repose sur trois éléments :
+
+**1. Centralisation**
+
+Une seule installation peut gérer les workloads ciblés dans l'ensemble des namespaces du cluster EKS.
+
+**2. Simplicité opérationnelle**
+
+Une politique globale peut être appliquée sans avoir à créer un `ScaledObject` pour chaque application.
+
+**3. Complémentarité avec Karpenter**
+
+GoKubeDownscaler et Karpenter interviennent à deux niveaux différents :
+
+- GoKubeDownscaler réduit le nombre de réplicas des workloads.
+- Karpenter optimise le nombre de nœuds EC2 nécessaires pour exécuter les workloads restants.
+
+KEDA reste une solution complémentaire pertinente pour les applications nécessitant un autoscaling dynamique basé sur les événements ou les métriques.
+
+Il n'est donc pas nécessaire de remplacer Karpenter ni d'abandonner KEDA lorsque certains workloads en ont besoin.
+
+## 7. Points de vigilance avant le déploiement
+
+Avant toute mise en production, les éléments suivants doivent être validés :
+
+- [ ] Définir les namespaces et workloads à exclure.
+- [ ] Identifier les applications critiques nécessitant une disponibilité 24 h/24.
+- [ ] Vérifier les PodDisruptionBudgets (PDB).
+- [ ] Vérifier la compatibilité avec les HPA et les ScaledObjects KEDA existants.
+- [ ] Tester le fonctionnement en mode Dry Run avant toute réduction réelle.
+- [ ] Vérifier que Karpenter peut effectivement consolider les nœuds libérés.
+- [ ] Valider le redémarrage des applications après les périodes d'inactivité.
+- [ ] Mesurer les économies réalisées sur les instances EC2.
+
+## 8. Documentation officielle
+
+| Ressource | Utilité |
+|---|---|
+| [GoKubeDownscaler – Introduction](https://kube-downscaler.io/docs/introduction) | Fonctionnement et gestion cluster-wide |
+| [GoKubeDownscaler – Installation](https://kube-downscaler.io/guides/getting-started/installation) | Installation cluster-wide ou limitée à certains namespaces |
+| [GoKubeDownscaler – FAQ](https://kube-downscaler.io/docs/faq) | Compatibilité EKS, Karpenter et ressources prises en charge |
+| [KEDA – Cluster Configuration](https://keda.sh/docs/2.22/operate/cluster/) | Configuration et surveillance des namespaces par KEDA |
+| [KEDA – Cron Scaler](https://keda.sh/docs/2.22/scalers/cron/) | Autoscaling selon les horaires |
+
+---
+
+## 9. Conclusion
+
+GoKubeDownscaler répond davantage au besoin d'une gestion centralisée des réductions programmées sur l'ensemble du cluster AWS EKS.
+
+KEDA répond à un besoin différent : adapter dynamiquement les applications à leur activité, en fonction des métriques et des événements.
+
+La combinaison **GoKubeDownscaler + Karpenter** constitue donc une approche pertinente pour automatiser la réduction des coûts d'infrastructure, tout en conservant KEDA pour les applications qui nécessitent un autoscaling événementiel.
+
+**Orientation proposée :** procéder à une validation technique de GoKubeDownscaler en environnement de développement avant d'envisager son déploiement sur les autres environnements EKS.
