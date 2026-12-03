@@ -1,0 +1,50 @@
+
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+
+metadata:
+  name: gokubedownscaler
+  namespace: argocd
+
+spec:
+  project: default
+
+  source:
+    repoURL: ghcr.io/caas-team/charts
+    chart: go-kube-downscaler
+    targetRevision: 1.4.0
+
+    helm:
+      releaseName: gokubedownscaler
+      values: |
+        excludedNamespaces:
+          - kube-system
+          - karpenter
+          - argocd
+          - monitoring
+          - kube-downscaler
+
+        configMap:
+          name: go-kube-downscaler
+          extraConfig: |
+            DEFAULT_DOWNTIME: "Mon-Fri 18:00-08:00 America/Toronto, Sat-Sun 00:00-24:00 America/Toronto"
+
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-downscaler
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+
+    syncOptions:
+      - CreateNamespace=true
